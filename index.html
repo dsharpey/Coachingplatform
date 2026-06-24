@@ -340,6 +340,33 @@ const ROSTER_KEY = "10k:roster:v1";
 const photoKey = id => `10k:photos:${id}`;
 const STATUSES = {active:"Active",lead:"Lead",paused:"Paused",completed:"Completed"};
 
+/* ---------- storage adapter: Claude storage if present, else browser localStorage, else memory ---------- */
+const Store = {
+  mode:'memory', mem:{},
+  async init(){
+    if(window.storage && typeof window.storage.get==='function'){
+      try{ await window.storage.set('__sk_test','1',false); const r=await window.storage.get('__sk_test',false); if(r && r.value==='1'){ this.mode='cloud'; return; } }catch(e){}
+    }
+    try{ localStorage.setItem('__sk_test','1'); if(localStorage.getItem('__sk_test')==='1'){ localStorage.removeItem('__sk_test'); this.mode='local'; return; } }catch(e){}
+    this.mode='memory';
+  },
+  async get(k){
+    if(this.mode==='cloud'){ try{ const r=await window.storage.get(k,false); return r?r.value:null; }catch(e){ return null; } }
+    if(this.mode==='local'){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+    return (k in this.mem)?this.mem[k]:null;
+  },
+  async set(k,v){
+    if(this.mode==='cloud'){ await window.storage.set(k,v,false); return; }
+    if(this.mode==='local'){ localStorage.setItem(k,v); return; }
+    this.mem[k]=v;
+  },
+  async del(k){
+    if(this.mode==='cloud'){ try{ await window.storage.delete(k,false); }catch(e){} return; }
+    if(this.mode==='local'){ try{ localStorage.removeItem(k); }catch(e){} return; }
+    delete this.mem[k];
+  }
+};
+
 let clients = [];
 let filter = "all";
 let query = "";
@@ -358,11 +385,11 @@ const daysSince = d => d ? Math.floor((Date.now()-new Date(d+"T00:00:00"))/86400
 
 /* ---------- storage ---------- */
 async function loadRoster(){
-  try{ const r = await window.storage.get(ROSTER_KEY, false); if(r&&r.value) clients = JSON.parse(r.value)||[]; }
+  try{ const v = await Store.get(ROSTER_KEY); if(v) clients = JSON.parse(v)||[]; }
   catch(e){ clients = []; }
 }
 async function saveRoster(){
-  try{ await window.storage.set(ROSTER_KEY, JSON.stringify(clients), false); flashSaved(); }
+  try{ await Store.set(ROSTER_KEY, JSON.stringify(clients)); flashSaved(); }
   catch(e){ showStorageWarn(); alert("Couldn't save to this device. Use Backup to keep your client data safe."); }
 }
 function flashSaved(){ const f=document.getElementById("saveFlash"); if(!f) return; f.textContent="Saved \u2713"; clearTimeout(flashSaved._t); flashSaved._t=setTimeout(()=>{ f.textContent=""; },1400); }
@@ -374,14 +401,14 @@ async function backup(){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`sharpey-roster-${todayISO()}.json`; a.click(); URL.revokeObjectURL(a.href);
 }
 async function loadPhotos(id){
-  try{ const r = await window.storage.get(photoKey(id), false); return (r&&r.value)?JSON.parse(r.value):[]; }
+  try{ const v = await Store.get(photoKey(id)); return v?JSON.parse(v):[]; }
   catch(e){ return []; }
 }
 async function savePhotos(id,arr){
-  try{ await window.storage.set(photoKey(id), JSON.stringify(arr), false); return true; }
+  try{ await Store.set(photoKey(id), JSON.stringify(arr)); return true; }
   catch(e){ alert("Photo too large to save. Try a smaller image."); return false; }
 }
-async function deletePhotos(id){ try{ await window.storage.delete(photoKey(id), false); }catch(e){} }
+async function deletePhotos(id){ try{ await Store.del(photoKey(id)); }catch(e){} }
 
 /* ---------- image compression ---------- */
 function compress(file, maxDim, quality){
@@ -760,8 +787,8 @@ function applyTheme(){
   if(c){ root.setProperty('--ember-soft',`rgba(${c.r},${c.g},${c.b},.16)`); root.setProperty('--ember-dark',`rgb(${Math.round(c.r*.5)},${Math.round(c.g*.5)},${Math.round(c.b*.5)})`); }
   root.setProperty('color-scheme', theme.base==='light'?'light':'dark');
 }
-async function loadTheme(){ try{ const r=await window.storage.get(THEME_KEY,false); if(r&&r.value){ const t=JSON.parse(r.value); if(t.base)theme.base=t.base; if(t.accent)theme.accent=t.accent; } }catch(e){} }
-async function saveTheme(){ try{ await window.storage.set(THEME_KEY,JSON.stringify(theme),false); }catch(e){} }
+async function loadTheme(){ try{ const v=await Store.get(THEME_KEY); if(v){ const t=JSON.parse(v); if(t.base)theme.base=t.base; if(t.accent)theme.accent=t.accent; } }catch(e){} }
+async function saveTheme(){ try{ await Store.set(THEME_KEY,JSON.stringify(theme)); }catch(e){} }
 function refreshThemeUI(){
   document.querySelectorAll('.tp-base').forEach(x=>x.classList.toggle('on',x.dataset.base===theme.base));
   document.querySelectorAll('.tp-sw').forEach(x=>x.classList.toggle('on',x.dataset.c.toLowerCase()===theme.accent.toLowerCase()));
@@ -782,7 +809,8 @@ function initThemePicker(){
 }
 
 (async function init(){
-  if(!window.storage || typeof window.storage.get!=="function"){ showStorageWarn(); }
+  await Store.init();
+  if(Store.mode==='memory'){ showStorageWarn(); }
   await loadTheme(); applyTheme(); initThemePicker();
   await loadRoster(); renderRoster();
 })();
